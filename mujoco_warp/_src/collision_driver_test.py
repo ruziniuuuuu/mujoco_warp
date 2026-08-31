@@ -1243,6 +1243,54 @@ class CollisionTest(parameterized.TestCase):
     self.assertEqual(mjd.nefc, 0, "Classic MuJoCo should have no active constraints")
     self.assertEqual(d.nefc.numpy()[0], 0, "MuJoCo Warp should have no active constraints")
 
+  def test_ccd_broadphase_overflow_stays_within_contact_capacity(self):
+    """Clamps CCD work to contact capacity when broadphase pairs overflow."""
+    bodies = "\n".join(
+      f"""
+      <body name="body_{i}" pos="0 0 0">
+        <freejoint/>
+        <geom name="geom_{i}" type="mesh" mesh="tetra"/>
+      </body>"""
+      for i in range(12)
+    )
+    mjm = mujoco.MjModel.from_xml_string(
+      f"""
+      <mujoco>
+        <asset>
+          <mesh name="tetra"
+                vertex="-.1 -.1 -.1  .1 -.1 -.1  0 .1 -.1  0 0 .1"
+                face="0 2 1 0 1 3 1 2 3 2 0 3"/>
+        </asset>
+        <worldbody>{bodies}</worldbody>
+      </mujoco>
+      """
+    )
+    mjd = mujoco.MjData(mjm)
+    m = mjw.put_model(mjm)
+    d = mjw.put_data(mjm, mjd, nworld=2, nconmax=1, njmax=256)
+    m.opt.broadphase = BroadphaseType.NXN
+    m.opt.deterministic = True
+
+    with self.assertRaisesRegex(RuntimeError, "broadphase pair overflow"):
+      mjw.collision(m, d)
+    self.assertGreater(d.ncollision.numpy()[0], d.naconmax)
+
+    safe_mjm = mujoco.MjModel.from_xml_string(
+      """
+      <mujoco><worldbody>
+        <body><freejoint/><geom type="sphere" size=".1"/></body>
+        <body pos="0 0 .15"><freejoint/><geom type="sphere" size=".1"/></body>
+      </worldbody></mujoco>
+      """
+    )
+    safe_mjd = mujoco.MjData(safe_mjm)
+    safe_m = mjw.put_model(safe_mjm)
+    safe_d = mjw.put_data(safe_mjm, safe_mjd, nworld=1, nconmax=16, njmax=64)
+
+    mjw.collision(safe_m, safe_d)
+
+    self.assertGreater(safe_d.nacon.numpy()[0], 0)
+
 
 if __name__ == "__main__":
   absltest.main()
